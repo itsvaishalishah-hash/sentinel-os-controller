@@ -1,14 +1,13 @@
 """
 Language: Python 3.14.5
-Key Libraries: streamlit, psutil, requests, pandas
-Purpose: Extract live OS hardware metrics, monitor network uptime, and track SSL expirations.
+Key Libraries: streamlit, psutil, requests, pandas, json, datetime
+Purpose: Master dashboard shell combining hardware telemetry, network health, and live daemon synchronization.
 Book: Build a DevOps Monitoring Dashboard with Python and Streamlit
 """
 
 import streamlit as st
 import json
 import os
-import time
 import pandas as pd
 import psutil
 import requests
@@ -25,13 +24,13 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
 CONFIG_FILE = "config.json"
+STATUS_FILE = "status.json"
 
 # Initialize Session State
 if "network_urls" not in st.session_state:
     initial_urls = [{"Target URL": "https://sharanamshah.com"}]
-
-    # Attempt to read the physical hard drive first
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r") as f:
@@ -40,13 +39,11 @@ if "network_urls" not in st.session_state:
                     "network_targets" in saved_config
                     and saved_config["network_targets"]
                 ):
-                    # Format the saved strings back into dictionary rows for the data editor
                     initial_urls = [
                         {"Target URL": url} for url in saved_config["network_targets"]
                     ]
         except Exception:
             pass
-
     st.session_state["network_urls"] = pd.DataFrame(initial_urls)
 
 if "cpu_history" not in st.session_state:
@@ -57,10 +54,8 @@ if "disk_history" not in st.session_state:
     st.session_state["disk_history"] = deque(maxlen=60)
 
 
-# 2. Network Interrogation Helper Function
 def check_network(url):
-    # 1. Intercept blank envelopes immediately
-    if not url or pd.isna(url) or str(url).strip() == "None":
+    if not url or pd.isna(url) or str(url).strip() == "None" or str(url).strip() == "":
         return {
             "Target Domain": "Empty Rule",
             "Status Code": "Ignored",
@@ -68,24 +63,19 @@ def check_network(url):
             "SSL Days": "N/A",
         }
 
-    # 2. Force the valid input into a clean string
     url = str(url).strip()
-
     result = {
         "Target Domain": url,
         "Status Code": "Offline",
         "Latency (ms)": 0,
         "SSL Days": "N/A",
     }
-
-    # 1. Provide a standard browser disguise
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     }
 
     try:
         response = requests.get(url, timeout=5, allow_redirects=True, headers=headers)
-        # Force the integer into a string to prevent mixed-type columns
         result["Status Code"] = str(response.status_code)
         result["Latency (ms)"] = int(response.elapsed.total_seconds() * 1000)
     except requests.exceptions.RequestException:
@@ -102,8 +92,6 @@ def check_network(url):
                 expire_date = datetime.strptime(
                     cert["notAfter"], "%b %d %H:%M:%S %Y %Z"
                 ).replace(tzinfo=timezone.utc)
-
-                # Force the integer result into a string
                 result["SSL Days"] = str(
                     (expire_date - datetime.now(timezone.utc)).days
                 )
@@ -115,7 +103,7 @@ def check_network(url):
     return result
 
 
-# 3. Construct the Application Header
+# 2. Construct the Application Header
 col_logo, col_title = st.columns([1, 10])
 with col_logo:
     st.image("https://img.icons8.com/fluency/96/shield.png", width=70)
@@ -124,34 +112,48 @@ with col_title:
     st.markdown("### Unified Systems Telemetry and Automated Alerting")
 st.markdown("---")
 
-# 4. Establish the Sidebar Context Manager
+# 3. Establish the Sidebar Context Manager
 with st.sidebar:
     st.header("⚙️ Configuration Console")
     st.subheader("Active Modules")
     enable_telemetry = st.checkbox("Monitor Hardware Telemetry", value=True)
     enable_network = st.checkbox("Monitor Network Health", value=True)
-    enable_router = st.checkbox("Automate File Routing", value=False)
+    enable_router = st.checkbox("Automate File Routing", value=True)
 
     if enable_network:
         st.markdown("---")
         st.subheader("🌐 Network Targets")
         edited_urls = st.data_editor(
-            st.session_state["network_urls"],
-            num_rows="dynamic",
-            width="stretch",
+            st.session_state["network_urls"], num_rows="dynamic", width="stretch"
         )
         st.session_state["network_urls"] = edited_urls
 
+    # Set default blank variables
     source_dir = ""
     archive_dir = ""
+
+    # Attempt to load saved paths from the configuration file
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r") as f:
+                saved_config = json.load(f)
+                routing_config = saved_config.get("routing", {})
+                source_dir = routing_config.get("source", "")
+                archive_dir = routing_config.get("archive", "")
+        except Exception:
+            pass
+
+    # Render the input fields with the loaded values
     if enable_router:
         st.markdown("---")
         st.subheader("📁 Routing Paths")
         source_dir = st.text_input(
-            "Source Directory", placeholder="C:\\Users\\Downloads"
+            "Source Directory", value=source_dir, placeholder="C:\\Users\\Downloads"
         )
         archive_dir = st.text_input(
-            "Archive Directory", placeholder="C:\\Archives\\Documents"
+            "Archive Directory",
+            value=archive_dir,
+            placeholder="C:\\Archives\\Documents",
         )
 
     st.markdown("---")
@@ -177,7 +179,7 @@ with st.sidebar:
         except Exception as e:
             st.error(f"Failed to write configuration: {e}")
 
-# 5. Build the Main Workspace Dashboard
+# 4. Build the Main Workspace Dashboard
 if enable_telemetry:
     st.subheader("📊 Live Hardware Telemetry")
     current_cpu = psutil.cpu_percent(interval=None)
@@ -198,11 +200,10 @@ if enable_telemetry:
     with col_disk:
         st.metric(label="Root Disk Space", value=f"{current_disk}%")
         st.line_chart(list(st.session_state["disk_history"]), height=150)
-
 st.markdown("---")
+
 st.subheader("🌍 Domain Health & SSL Expiration")
 network_placeholder = st.empty()
-
 if enable_network:
     targets = []
     if os.path.exists(CONFIG_FILE):
@@ -212,18 +213,15 @@ if enable_network:
                 targets = config_data.get("network_targets", [])
         except Exception:
             pass
-
     if targets:
         network_results = [check_network(t) for t in targets]
         df = pd.DataFrame(network_results)
 
         def highlight_ssl(val):
             try:
-                # Attempt to read the string as a mathematical integer
                 if int(val) < 14:
                     return "color: #ff4b4b; font-weight: bold"
             except (ValueError, TypeError):
-                # If it is text like "Error" or "N/A", ignore it safely
                 pass
             return ""
 
@@ -235,18 +233,65 @@ if enable_network:
         )
 else:
     network_placeholder.info("Network monitoring engine is currently in standby mode.")
-
 st.markdown("---")
+
+# 5. Live Daemon Status Feed
 st.subheader("🛡️ Background Daemon Feed")
 daemon_placeholder = st.empty()
-daemon_placeholder.code("Awaiting background engine connection...", language="json")
+
+if os.path.exists(STATUS_FILE):
+    try:
+        with open(STATUS_FILE, "r") as f:
+            status_data = json.load(f)
+
+        col_router, col_security = st.columns(2)
+        with col_router:
+            router_status = status_data.get("router", {})
+            if router_status:
+                st.info(
+                    f"**Last Routed File:** {router_status.get('filename', 'Unknown')}\n\n**Destination:** {router_status.get('destination', 'Unknown')}"
+                )
+            else:
+                st.info("No file routing events recorded yet.")
+
+        with col_security:
+            sec_status = status_data.get("security", {})
+            if sec_status:
+                st.warning(
+                    f"**Last Alert:** {sec_status.get('message', 'Unknown')}\n\n**Severity:** {sec_status.get('severity', 'Unknown')}"
+                )
+            else:
+                st.success("No security alerts triggered.")
+
+        # The Staleness Check
+        last_seen_str = status_data.get("daemon_last_seen", "")
+        if last_seen_str:
+            last_seen_time = datetime.strptime(last_seen_str, "%Y-%m-%d %H:%M:%S")
+            time_diff = (datetime.now() - last_seen_time).total_seconds()
+
+            if time_diff > 65:
+                st.error(
+                    f"⚠️ CRITICAL: Background Daemon is offline. Last seen {int(time_diff)} seconds ago."
+                )
+            else:
+                st.success(
+                    f"✅ Daemon is actively syncing. Last heartbeat: {last_seen_str}"
+                )
+    except Exception as e:
+        daemon_placeholder.error(
+            "Failed to parse status.json. The bridge may be corrupted."
+        )
+else:
+    daemon_placeholder.info("Awaiting initial background engine connection...")
 st.markdown("---")
 
+# 6. Live Refresh Trigger
 col_space, col_refresh = st.columns([8, 2])
 with col_refresh:
     if st.button("Refresh Dashboard Data", type="primary"):
         st.rerun()
 
+# 7. Mandatory Authorship Footer
 st.markdown(
     """<div style='text-align: center; margin-top: 50px; color: #888888; font-size: 14px;'>
 Build a DevOps Monitoring Dashboard with Python and Streamlit<br>
